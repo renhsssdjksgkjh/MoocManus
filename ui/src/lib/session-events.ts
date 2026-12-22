@@ -43,11 +43,19 @@ export function normalizeEvents(rawList: unknown): SSEEventData[] {
   return out;
 }
 
+/**
+ * assistant 消息在 Planner/ReAct 流程中的来源：
+ * - plan：Planner 创建计划时产出的说明（plan.message）
+ * - step：ReAct 执行完某个步骤产出的结果（step.result）
+ * - final：所有步骤完成后的最终总结（summarize）
+ */
+export type AssistantMessageVariant = "plan" | "step" | "final";
+
 /** 时间线单项：用于渲染对话区的一条记录 */
 export type TimelineItem =
   | { kind: "user"; id: string; data: ChatMessage }
   | { kind: "attachments"; id: string; role: "user" | "assistant"; files: AttachmentFile[] }
-  | { kind: "assistant"; id: string; data: ChatMessage }
+  | { kind: "assistant"; id: string; data: ChatMessage; variant: AssistantMessageVariant }
   | { kind: "tool"; id: string; data: ToolEvent; timeLabel?: string }
   | { kind: "step"; id: string; data: StepEvent; tools: ToolEvent[] }
   | { kind: "error"; id: string; error: string; timestamp?: number };
@@ -129,14 +137,15 @@ export function eventsToTimeline(events: SSEEventData[]): TimelineItem[] {
   let stepIndex = 0;
   let errorIndex = 0;
 
-  for (const ev of events) {
+  for (let index = 0; index < events.length; index++) {
+    const ev = events[index];
     switch (ev.type) {
       case "message": {
         const msg = ev.data as ChatMessage;
         if (msg.role === "user") {
           // 用户消息标志着新的对话轮次，清除 step 上下文
           lastStepId = null;
-          
+
           list.push({
             kind: "user",
             id: stableId("user", messageIndex++, String(list.length)),
@@ -151,11 +160,35 @@ export function eventsToTimeline(events: SSEEventData[]): TimelineItem[] {
             });
           }
         } else if (msg.role === "assistant") {
-          // 所有 assistant 消息都直接添加，不去重
+          // 所有 assistant 消息都直接添加，不去重；
+          // 根据相邻事件判断来源，供 UI 区分"计划过程""思考过程"和"最终总结"：
+          // - 前一条是 title 事件（每轮规划开始时产出）且后面紧跟 plan 事件
+          //   → Planner 的 plan.message（规划说明）。注意：总结消息后面也会跟一个
+          //   plan(completed) 事件，所以必须同时看前一条是不是 title，否则会把总结误判成计划
+          // - 紧跟在 step(completed) 事件之后 → ReAct 的 step.result（步骤结果/思考过程）
+          // - 其余（前面是 plan(updated) 等）→ summarize 的最终总结
+          const nextEvent = events[index + 1];
+          const prevEvent = events[index - 1];
+          let variant: AssistantMessageVariant = "final";
+          if (
+            nextEvent &&
+            nextEvent.type === "plan" &&
+            prevEvent &&
+            prevEvent.type === "title"
+          ) {
+            variant = "plan";
+          } else if (
+            prevEvent &&
+            prevEvent.type === "step" &&
+            (prevEvent.data as StepEvent).status === "completed"
+          ) {
+            variant = "step";
+          }
           list.push({
             kind: "assistant",
             id: stableId("assistant", messageIndex++, String(list.length)),
             data: msg,
+            variant,
           });
           if (msg.attachments && msg.attachments.length > 0) {
             list.push({

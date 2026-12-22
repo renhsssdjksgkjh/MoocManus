@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
-import { CheckIcon, ChevronDown, Languages } from 'lucide-react'
+import { Atom, CheckIcon, ChevronDown, Languages } from 'lucide-react'
 import { ManusIcon } from '@/components/manus-icon'
 import { ToolUse } from '@/components/tool-use'
 import { AttachmentsMessage } from '@/components/attachments-message'
@@ -75,6 +75,11 @@ export function ChatMessage({
   }
 
   if (item.kind === 'assistant') {
+    // 思考过程（规划说明 / 步骤结果）与最终总结用不同样式区分
+    if (item.variant === 'plan' || item.variant === 'step') {
+      return <ThinkingBlock item={item} className={className} />
+    }
+
     return (
       <div
         className={cn('flex flex-col gap-2 w-full group mt-3', className)}
@@ -86,7 +91,7 @@ export function ChatMessage({
           </div>
         </div>
         <div className="max-w-none p-0 m-0 text-gray-700">
-          <MarkdownContent content={item.data.message ?? ''} />
+          <MarkdownContent content={item.data.message ?? ''} variant="emphasis" />
         </div>
       </div>
     )
@@ -141,6 +146,43 @@ export function ChatMessage({
   }
 
   return null
+}
+
+/**
+ * 计划过程/思考过程消息块（参考 DeepSeek 网页版样式）：
+ * 小字浅色、左侧竖线、可折叠；与最终总结的加粗大号正文形成区分
+ */
+function ThinkingBlock({
+  item,
+  className,
+}: {
+  item: Extract<TimelineItem, { kind: 'assistant' }>
+  className?: string
+}) {
+  const [expanded, setExpanded] = useState(true)
+  const label = item.variant === 'plan' ? '计划过程' : '思考过程'
+
+  return (
+    <div className={cn('flex flex-col w-full mt-3', className)}>
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        className="self-start flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-800 transition-colors cursor-pointer select-none rounded-md px-1 -ml-1 py-0.5 hover:bg-gray-50 outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+      >
+        <Atom size={14} className="flex-shrink-0 text-blue-500" />
+        <span>{label}</span>
+        <ChevronDown
+          size={14}
+          className={cn('flex-shrink-0 transition-transform text-gray-400', expanded && 'rotate-180')}
+        />
+      </button>
+      {expanded && (
+        <div className="mt-1.5 ml-[6px] pl-3 border-l-2 border-gray-200">
+          <MarkdownContent content={item.data.message ?? ''} variant="muted" />
+        </div>
+      )}
+    </div>
+  )
 }
 
 function StepBlock({
